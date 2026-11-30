@@ -1,0 +1,18 @@
+{
+  // 오느 — Cloudflare Workers 설정 (2026-11-30)
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "oneu",
+  "main": "worker/index.js",
+  "compatibility_date": "2025-09-01",
+  // 서버 함수가 process.env·Buffer·node:crypto 등을 쓴다
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./",
+    "binding": "ASSETS",
+    // 없는 주소는 index.html로(한 페이지 앱) — vercel.json의 마지막 rewrite와 같다
+    "not_found_handling": "single-page-application",
+    // 서버 함수와 공유 링크는 정적 파일보다 먼저 Worker가 받는다
+    "run_worker_first": ["/api/*", "/p/*"]
+  },
+  "observability": { "enabled": true }
+}

@@ -1,0 +1,8 @@
+# Vercel에 올리지 않을 것 — Cloudflare 전용 파일과, 저장소에 잘못 올라간 소스 파일
+worker
+wrangler.jsonc
+.assetsignore
+_headers
+src
+*.tsx
+myMap.ts

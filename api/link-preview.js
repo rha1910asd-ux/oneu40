@@ -75,7 +75,7 @@ function request(u, accept) {
   });
 }
 
-async function safeFetch(raw, accept) {
+async function safeFetchNode(raw, accept) {
   let u = normalize(raw);
   for (let hop = 0; hop < 5; hop++) {
     await assertPublic(u);
@@ -94,7 +94,7 @@ async function safeFetch(raw, accept) {
   throw new Error("redirects");
 }
 
-function readCapped(res, max) {
+function readCappedNode(res, max) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
@@ -108,6 +108,71 @@ function readCapped(res, max) {
     res.stream.on("error", (e) => { clearTimeout(timer); reject(e); });
   });
 }
+
+// Cloudflare Workers에서 도는지 — Workers에는 Node의 DNS·소켓 통신이 없어서 fetch로 접속한다(2026-11-30).
+// Workers의 바깥 접속은 Cloudflare 망에서 나가므로 사설·내부 주소에 닿지 않고, 주소 검사는 DNS-over-HTTPS로 한다.
+const IS_WORKERS = typeof navigator !== "undefined" && navigator.userAgent === "Cloudflare-Workers";
+
+async function dohLookup(host) {
+  const out = [];
+  for (const type of ["A", "AAAA"]) {
+    const r = await fetch(`https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(host)}&type=${type}`, {
+      headers: { Accept: "application/dns-json" }, signal: AbortSignal.timeout(3000),
+    });
+    if (!r.ok) throw new Error("dns");
+    const j = await r.json();
+    for (const a of j.Answer || []) if (a.type === 1 || a.type === 28) out.push({ address: a.data });
+  }
+  return out;
+}
+
+async function assertPublicWorkers(u) {
+  if (!/^https?:$/.test(u.protocol)) throw new Error("scheme");
+  if (u.port && u.port !== "80" && u.port !== "443") throw new Error("port");
+  if (u.username || u.password) throw new Error("auth");
+  const host = u.hostname.replace(/^\[|\]$/g, "");
+  if (/^(localhost|.*\.local|.*\.internal)$/i.test(host)) throw new Error("host");
+  const addrs = net.isIP(host) ? [{ address: host }] : await dohLookup(host);
+  if (!addrs.length || addrs.some((a) => privateIp(a.address))) throw new Error("private");
+}
+
+async function safeFetchWorkers(raw, accept) {
+  let u = normalize(raw);
+  for (let hop = 0; hop < 5; hop++) {
+    await assertPublicWorkers(u);
+    const r = await fetch(u.toString(), {
+      redirect: "manual",
+      headers: { "User-Agent": UA, Accept: accept, "Accept-Language": "ko,en;q=0.8" },
+      signal: AbortSignal.timeout(6000),
+    });
+    const loc = r.headers.get("location");
+    if (r.status >= 300 && r.status < 400 && loc) {
+      try { await r.body?.cancel(); } catch (_) {}
+      u = new URL(loc, u);
+      continue;
+    }
+    return { res: { ok: r.ok, headers: r.headers, body: r.body }, finalUrl: u };
+  }
+  throw new Error("redirects");
+}
+
+async function readCappedWorkers(res, max) {
+  if (!res.body) return Buffer.alloc(0);
+  const reader = res.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > max) { try { await reader.cancel(); } catch (_) {} throw new Error("too large"); }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks.map((c) => Buffer.from(c)));
+}
+
+const safeFetch = (raw, accept) => (IS_WORKERS ? safeFetchWorkers(raw, accept) : safeFetchNode(raw, accept));
+const readCapped = (res, max) => (IS_WORKERS ? readCappedWorkers(res, max) : readCappedNode(res, max));
 
 function decode(s) {
   return String(s || "")
@@ -131,7 +196,7 @@ function meta(html, key) {
 
 const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
 
-module.exports = async (req, res) => {
+module.exports = async function linkPreview(req, res) {
   if (req.method !== "POST") return res.status(405).json({ error: "method not allowed" });
   const auth = req.headers.authorization;
   const SUPABASE_URL = process.env.SUPABASE_URL;
@@ -200,3 +265,6 @@ module.exports = async (req, res) => {
     return res.status(422).json({ error: "이 주소의 내용을 읽지 못했어요." });
   }
 };
+
+// 시험용 — 주소 검사·안전한 가져오기만 따로 불러 볼 수 있게
+module.exports._test = { safeFetch, readCapped, privateIp };

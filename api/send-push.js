@@ -153,20 +153,22 @@ module.exports = async (req, res) => {
       return;
     }
     const payload = JSON.stringify({ title: "오느", body: bodyByKind[kind], url });
+    // 암호화·서명은 web-push가 하고, 실제 전송은 fetch로 한다 — Node 전용 통신(https.request)을 쓰지 않아
+    // Vercel(Node)과 Cloudflare Workers 양쪽에서 똑같이 돈다(2026-11-30).
     await Promise.allSettled(
-      subs.map((sub) =>
-        webpush
-          .sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload)
-          .catch(async (err) => {
-            // 구독이 만료/취소됐으면(410 Gone, 404) 정리해둔다.
-            if (err && (err.statusCode === 404 || err.statusCode === 410)) {
-              await fetch(`${SUPABASE_URL}/rest/v1/push_subscriptions?endpoint=eq.${encodeURIComponent(sub.endpoint)}`, {
-                method: "DELETE",
-                headers: H,
-              });
-            }
-          })
-      )
+      subs.map(async (sub) => {
+        const d = webpush.generateRequestDetails({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload);
+        const headers = {};
+        for (const [k, v] of Object.entries(d.headers)) if (k.toLowerCase() !== "content-length") headers[k] = String(v);
+        const r = await fetch(d.endpoint, { method: d.method, headers, body: d.body });
+        // 구독이 만료/취소됐으면(410 Gone, 404) 정리해둔다.
+        if (r.status === 404 || r.status === 410) {
+          await fetch(`${SUPABASE_URL}/rest/v1/push_subscriptions?endpoint=eq.${encodeURIComponent(sub.endpoint)}`, {
+            method: "DELETE",
+            headers: H,
+          });
+        }
+      })
     );
     res.status(200).json({ ok: true, sent: subs.length });
   } catch (e) {
