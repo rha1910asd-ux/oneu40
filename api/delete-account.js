@@ -48,7 +48,7 @@ module.exports = async (req, res) => {
     // 계정 번호로만 이어진(자동으로 지워지지 않는) 기록을 서버에서도 한 번 더 지운다 —
     // 브라우저 쪽 정리가 네트워크 문제로 일부 실패해도 개인 기록이 남지 않게.
     const OWNED = ["posts", "comments", "post_likes", "notifications", "custom_nodes", "mymap_nodes",
-      "mymap_records", "mission_state", "temp_chat_messages", "push_subscriptions"];
+      "mymap_records", "user_currency", "push_subscriptions"];
     await Promise.allSettled(OWNED.map((t) =>
       fetch(`${SUPABASE_URL}/rest/v1/${t}?user_id=eq.${encodeURIComponent(userId)}`, {
         method: "DELETE",
