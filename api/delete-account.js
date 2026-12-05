@@ -54,6 +54,11 @@ module.exports = async (req, res) => {
         method: "DELETE",
         headers: { Authorization: `Bearer ${SERVICE_ROLE_KEY}`, apikey: SERVICE_ROLE_KEY, Prefer: "return=minimal" },
       })));
+    // 재방문율용 방문 기록 — 계정으로 남은 날짜 기록도 지운다(처리방침: 탈퇴 시 지체 없이 파기)
+    await fetch(`${SUPABASE_URL}/rest/v1/daily_visits?visitor=eq.${encodeURIComponent("u:" + userId)}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${SERVICE_ROLE_KEY}`, apikey: SERVICE_ROLE_KEY, Prefer: "return=minimal" },
+    }).catch(() => {});
 
     // 실제 계정 삭제 (Admin API — service role 키로만 가능)
     const delRes = await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${userId}`, {
