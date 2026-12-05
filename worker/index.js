@@ -74,6 +74,20 @@ async function runNodeHandler(handler, request, env, query) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    // 같은 IP가 서버 함수·공유 링크를 짧은 시간에 몰아서 부르면(반복 호출·디도스) 잠깐 막는다.
+    // 1분에 60번까지 — 사람이 앱을 쓰면서는 닿지 않는 수. 제한은 클라우드플레어 지역마다 따로 세는 대략적인 값이다.
+    // 정적 파일(화면·음악·그림)은 이 Worker를 거치지 않으니 해당 없다.
+    if (env.API_LIMITER && (url.pathname.startsWith("/api/") || url.pathname.startsWith("/p/"))) {
+      const ip = request.headers.get("cf-connecting-ip") || "unknown";
+      try {
+        const { success } = await env.API_LIMITER.limit({ key: ip });
+        if (!success) {
+          return new Response(JSON.stringify({ error: "too many requests" }), {
+            status: 429, headers: { "content-type": "application/json", "retry-after": "60", ...SECURITY_HEADERS },
+          });
+        }
+      } catch (_) { /* 제한 확인이 실패해도 서비스는 계속한다 */ }
+    }
     try {
       // 공유 링크 미리보기 — vercel.json의 /p/:id → /api/post-preview?id=:id 와 같다
       const share = url.pathname.match(/^\/p\/([^/]+)\/?$/);
