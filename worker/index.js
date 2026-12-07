@@ -3,7 +3,6 @@
 // - /api/* 와 공유 링크 /p/:id 만 이 Worker가 받는다(run_worker_first).
 // - 서버 함수(api/*.js)는 Vercel 시절의 Node 방식(req, res) 그대로 두고, 여기서 Fetch 방식과 이어 준다.
 //   그래서 Vercel과 Cloudflare 양쪽에서 같은 함수 파일을 쓴다.
-import aiOutline from "../api/ai-outline.js";
 import buyNicknameTicket from "../api/buy-nickname-ticket.js";
 import changeNickname from "../api/change-nickname.js";
 import deleteAccount from "../api/delete-account.js";
@@ -14,7 +13,6 @@ import postPreview from "../api/post-preview.js";
 import sendPush from "../api/send-push.js";
 
 const ROUTES = {
-  "ai-outline": aiOutline,
   "buy-nickname-ticket": buyNicknameTicket,
   "change-nickname": changeNickname,
   "delete-account": deleteAccount,
