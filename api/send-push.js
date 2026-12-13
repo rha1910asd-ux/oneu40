@@ -65,6 +65,77 @@ module.exports = async (req, res) => {
   // 2) 받은 값 검사 — 형식이 다르면 아예 조회하지 않는다(주소에 끼워 넣기 방지)
   const { kind, targetUserId, postId, mapId } = req.body || {};
 
+  // 사내 메신저 — 방금 메시지를 보낸 사람이 부르면: 1:1은 상대에게, 전체방은 @로 불린 사람에게만.
+  // 받는 사람마다 방 하나에 하루 20번까지
+  if (kind === "team-chat") {
+    const { room } = req.body || {};
+    const ROOM_RE = /^(all|dm:[0-9a-f-]{36}:[0-9a-f-]{36})$/i;
+    if (!UUID_RE.test(String(mapId || "")) || !ROOM_RE.test(String(room || ""))) {
+      res.status(400).json({ error: "bad request" });
+      return;
+    }
+    try {
+      const since = new Date(Date.now() - 2 * 60 * 1000).toISOString();
+      const msgs = await db(`team_chat_messages?map_id=eq.${mapId}&room=eq.${encodeURIComponent(room)}&sender=eq.${callerId}&created_at=gte.${encodeURIComponent(since)}&deleted=eq.false&select=body&order=created_at.desc&limit=1`);
+      if (!msgs.length) {
+        res.status(403).json({ error: "not allowed" });
+        return;
+      }
+      const members = await db(`team_map_members?map_id=eq.${mapId}&select=user_id,display_name`);
+      if (!members.some((m) => m.user_id === callerId)) {
+        res.status(403).json({ error: "not allowed" });
+        return;
+      }
+      const ids = members.map((m) => m.user_id);
+      const profs = ids.length ? await db(`profiles?user_id=in.(${ids.join(",")})&select=user_id,nickname`) : [];
+      const nameOf = (uid) => {
+        const m = members.find((x) => x.user_id === uid);
+        const p = profs.find((x) => x.user_id === uid);
+        return (m && m.display_name) || (p && p.nickname) || null;
+      };
+      const body = String(msgs[0].body || "");
+      let targets = [];
+      if (room === "all") {
+        targets = ids.filter((uid) => uid !== callerId && nameOf(uid) && body.includes("@" + nameOf(uid)));
+      } else {
+        const [, x, y] = room.split(":");
+        const other = x === callerId ? y : y === callerId ? x : null;
+        if (other && ids.includes(other)) targets = [other];
+      }
+      const map = (await db(`team_maps?id=eq.${mapId}&select=name`))[0];
+      const who = cut(nameOf(callerId) || "멤버", 20);
+      const text = room === "all" ? `${who}님이 '${cut(map ? map.name : "대화방", 20)}' 대화방에서 회원님을 불렀어요` : `${who}님의 메시지: ${cut(body, 40)}`;
+      const payload = JSON.stringify({ title: "오느", body: text, url: `/my-space/team/${mapId}?chat=${encodeURIComponent(room)}` });
+      webpush.setVapidDetails("mailto:hello@oneu.app", VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+      let sent = 0;
+      for (const uid of targets.slice(0, 60)) {
+        const subs = await db(`push_subscriptions?user_id=eq.${uid}&select=endpoint,p256dh,auth`);
+        if (!Array.isArray(subs) || !subs.length) continue;
+        const q = await fetch(`${SUPABASE_URL}/rest/v1/rpc/claim_daily_quota`, {
+          method: "POST",
+          headers: { ...H, "Content-Type": "application/json" },
+          body: JSON.stringify({ p_user: uid, p_kind: `push-chat:${mapId}:${room}`.slice(0, 120), p_limit: 20 }),
+        });
+        if (!q.ok || (await q.json()) !== true) continue;
+        await Promise.allSettled(subs.map(async (sub) => {
+          const d = webpush.generateRequestDetails({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload);
+          const headers = {};
+          for (const [k, v] of Object.entries(d.headers)) if (k.toLowerCase() !== "content-length") headers[k] = String(v);
+          const r2 = await fetch(d.endpoint, { method: d.method, headers, body: d.body });
+          if (r2.status === 404 || r2.status === 410) {
+            await fetch(`${SUPABASE_URL}/rest/v1/push_subscriptions?endpoint=eq.${encodeURIComponent(sub.endpoint)}`, { method: "DELETE", headers: H });
+          }
+        }));
+        sent++;
+      }
+      res.status(200).json({ ok: true, sent });
+    } catch (e) {
+      console.error("[send-push] 메신저 알림 실패");
+      res.status(500).json({ error: "internal error" });
+    }
+    return;
+  }
+
   // 함께 쓰는 지도 — 방금 새 기록을 쓴 사람이 보내면, 같은 지도의 다른 멤버에게 푸시.
   // 멤버마다 지도 하나에 하루 6번까지(10명이 쓰면 푸시가 쏟아지지 않게)
   if (kind === "team-record") {
