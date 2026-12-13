@@ -63,7 +63,61 @@ module.exports = async (req, res) => {
   }
 
   // 2) 받은 값 검사 — 형식이 다르면 아예 조회하지 않는다(주소에 끼워 넣기 방지)
-  const { kind, targetUserId, postId } = req.body || {};
+  const { kind, targetUserId, postId, mapId } = req.body || {};
+
+  // 함께 쓰는 지도 — 방금 새 기록을 쓴 사람이 보내면, 같은 지도의 다른 멤버에게 푸시.
+  // 멤버마다 지도 하나에 하루 6번까지(10명이 쓰면 푸시가 쏟아지지 않게)
+  if (kind === "team-record") {
+    if (!UUID_RE.test(String(mapId || ""))) {
+      res.status(400).json({ error: "bad request" });
+      return;
+    }
+    try {
+      const since = new Date(Date.now() - RECENT_MS).toISOString();
+      const me = await db(`team_map_members?map_id=eq.${mapId}&user_id=eq.${callerId}&select=role,display_name`);
+      const wrote = me.length && (me[0].role === "owner" || me[0].role === "editor") &&
+        (await db(`team_map_records?map_id=eq.${mapId}&created_by=eq.${callerId}&created_at=gte.${encodeURIComponent(since)}&select=id&limit=1`)).length > 0;
+      if (!wrote) {
+        res.status(403).json({ error: "not allowed" });
+        return;
+      }
+      const map = (await db(`team_maps?id=eq.${mapId}&select=name`))[0];
+      let name = me[0].display_name;
+      if (!name) {
+        const p = await db(`profiles?user_id=eq.${callerId}&select=nickname`);
+        name = (p[0] && p[0].nickname) || "멤버";
+      }
+      const members = await db(`team_map_members?map_id=eq.${mapId}&user_id=neq.${callerId}&select=user_id`);
+      webpush.setVapidDetails("mailto:hello@oneu.app", VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+      const payload = JSON.stringify({ title: "오느", body: `${cut(name, 20)}님이 '${cut(map ? map.name : "함께 쓰는 지도", 20)}'에 새 기록을 남겼어요`, url: `/my-space/team/${mapId}` });
+      let sent = 0;
+      for (const m of members.slice(0, 60)) {
+        const subs = await db(`push_subscriptions?user_id=eq.${m.user_id}&select=endpoint,p256dh,auth`);
+        if (!Array.isArray(subs) || !subs.length) continue;
+        const q = await fetch(`${SUPABASE_URL}/rest/v1/rpc/claim_daily_quota`, {
+          method: "POST",
+          headers: { ...H, "Content-Type": "application/json" },
+          body: JSON.stringify({ p_user: m.user_id, p_kind: `push-team:${mapId}`, p_limit: 6 }),
+        });
+        if (!q.ok || (await q.json()) !== true) continue;
+        await Promise.allSettled(subs.map(async (sub) => {
+          const d = webpush.generateRequestDetails({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload);
+          const headers = {};
+          for (const [k, v] of Object.entries(d.headers)) if (k.toLowerCase() !== "content-length") headers[k] = String(v);
+          const r2 = await fetch(d.endpoint, { method: d.method, headers, body: d.body });
+          if (r2.status === 404 || r2.status === 410) {
+            await fetch(`${SUPABASE_URL}/rest/v1/push_subscriptions?endpoint=eq.${encodeURIComponent(sub.endpoint)}`, { method: "DELETE", headers: H });
+          }
+        }));
+        sent++;
+      }
+      res.status(200).json({ ok: true, sent });
+    } catch (e) {
+      console.error("[send-push] 팀 알림 실패");
+      res.status(500).json({ error: "internal error" });
+    }
+    return;
+  }
   if (!KINDS.has(kind) || !UUID_RE.test(String(targetUserId || "")) || (postId != null && !UUID_RE.test(String(postId)))) {
     res.status(400).json({ error: "bad request" });
     return;
