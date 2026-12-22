@@ -79,6 +79,10 @@ module.exports = async (req, res) => {
       });
       return { error: r.ok ? null : await r.text() };
     })();
+    if (error && /23505|profiles_nickname_unique_key/.test(error)) {
+      res.status(409).json({ error: "이미 다른 사람이 쓰는 닉네임이에요." });
+      return;
+    }
     if (error) {
       console.warn("[change-nickname] 실패:", error);
       res.status(502).json({ error: "변경 중 문제가 생겼어요." });
@@ -99,10 +103,10 @@ const BAD = new RegExp(
     "|자살|필로폰|코카인|대마초|도박|카지노|바카라|토토사이트" +
     "|fuck|fck|shit|bitch|sex|porn|nigg|fag|cunt|dick|pussy|asshole|slut|whore|rapist|nazi|hitler|penis)"
 );
-const STAFF = /(관리자|운영자|운영진|운영팀|관리인|어드민|admin|공식|staff|moderator|오느팀|오느운영|오느관리|오느공식|oneu)/;
+const STAFF = /(관리자|운영자|운영진|운영팀|관리인|어드민|admin|공식|staff|moderator|오느팀|오느운영|오느관리|오느공식|oneu|관리쟈|관리쨔|관리짜|관리쟝|괸리자|곤리자|관릐자|운영쟈|운영쨔|매니저|매니져|manager|operator|official|오피셜|sysop|webmaster|admn|admln|admim|adnim|고객센터|고객지원|헬프데스크|helpdesk|지원팀|공지|notice|오느지기)/;
 const CONTACT_RAW = /(http|www\.|\.com|\.kr|\.net|01[0-9][ .-]?[0-9]{3,4})/;
 const CONTACT = /(카톡|카카오톡|오픈채팅|오픈톡|텔레그램|텔레|인스타|kakao|telegram|openchat)/;
-const RESERVED = new Set(["익명", "누군가", "나", "오느", "탈퇴한사용자", "알수없음", "시스템", "system"]);
+const RESERVED = new Set(["익명", "누군가", "나", "오느", "탈퇴한사용자", "알수없음", "시스템", "system", "gm", "지엠", "운영", "관리", "master", "마스터", "root", "host", "호스트", "오너", "owner", "support", "dmin"]);
 
 /** 문제가 없으면 null, 있으면 사용자에게 보여줄 이유. */
 function nicknameProblem(input) {

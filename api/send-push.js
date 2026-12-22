@@ -189,6 +189,59 @@ module.exports = async (req, res) => {
     }
     return;
   }
+  // 즐겨찾기한 공간의 새 글 — 방금 글을 쓴 사람이 부르면, DB가 이미 정해 둔 사람(oneu_notify_space_fans가
+  // 이 글로 알림을 만든 사람, 한 사람에 하루 한 번)에게만 푸시한다. 밤(22시~8시)엔 앱 안 알림만 남긴다.
+  if (kind === "space-post") {
+    if (!UUID_RE.test(String(postId || ""))) {
+      res.status(400).json({ error: "bad request" });
+      return;
+    }
+    try {
+      const since = new Date(Date.now() - RECENT_MS).toISOString();
+      const p = (await db(`posts?id=eq.${postId}&user_id=eq.${callerId}&created_at=gte.${encodeURIComponent(since)}&is_frozen=eq.false&select=id,node_path`))[0];
+      if (!p) {
+        res.status(403).json({ error: "not allowed" });
+        return;
+      }
+      const hour = (new Date().getUTCHours() + 9) % 24;
+      if (hour >= 22 || hour < 8) {
+        res.status(200).json({ ok: true, sent: 0 });
+        return;
+      }
+      const rows = await db(`notifications?post_id=eq.${p.id}&type=eq.space&select=user_id,message&limit=500`);
+      const url = NODE_PATH_RE.test(String(p.node_path || "")) ? `/space/${p.node_path}?post=${p.id}` : "/";
+      webpush.setVapidDetails("mailto:hello@oneu.app", VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+      let sent = 0;
+      const pushOne = async (n) => {
+        const subs = await db(`push_subscriptions?user_id=eq.${n.user_id}&select=endpoint,p256dh,auth`);
+        if (!Array.isArray(subs) || !subs.length) return;
+        // 같은 글로 여러 번 불러도 하루 한 번만
+        const q = await fetch(`${SUPABASE_URL}/rest/v1/rpc/claim_daily_quota`, {
+          method: "POST",
+          headers: { ...H, "Content-Type": "application/json" },
+          body: JSON.stringify({ p_user: n.user_id, p_kind: "push-space", p_limit: 1 }),
+        });
+        if (!q.ok || (await q.json()) !== true) return;
+        const payload = JSON.stringify({ title: "오느", body: cut(n.message, 90), url });
+        await Promise.allSettled(subs.map(async (sub) => {
+          const d = webpush.generateRequestDetails({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload);
+          const headers = {};
+          for (const [k, v] of Object.entries(d.headers)) if (k.toLowerCase() !== "content-length") headers[k] = String(v);
+          const r2 = await fetch(d.endpoint, { method: d.method, headers, body: d.body });
+          if (r2.status === 404 || r2.status === 410) {
+            await fetch(`${SUPABASE_URL}/rest/v1/push_subscriptions?endpoint=eq.${encodeURIComponent(sub.endpoint)}`, { method: "DELETE", headers: H });
+          }
+        }));
+        sent++;
+      };
+      for (let i = 0; i < rows.length; i += 20) await Promise.allSettled(rows.slice(i, i + 20).map(pushOne));
+      res.status(200).json({ ok: true, sent });
+    } catch (e) {
+      console.error("[send-push] 새 글 알림 실패");
+      res.status(500).json({ error: "internal error" });
+    }
+    return;
+  }
   if (!KINDS.has(kind) || !UUID_RE.test(String(targetUserId || "")) || (postId != null && !UUID_RE.test(String(postId)))) {
     res.status(400).json({ error: "bad request" });
     return;
