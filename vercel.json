@@ -4,6 +4,10 @@
   "installCommand": "npm install --omit=dev --no-audit --no-fund",
   "rewrites": [
     {
+      "source": "/food",
+      "destination": "/api/post-preview?id=food"
+    },
+    {
       "source": "/p/:id",
       "destination": "/api/post-preview?id=:id"
     },

@@ -12,6 +12,10 @@
 // 관심사 공간도 같은 길로 공유한다: /p/s-공간주소 (주소 속 "/"는 "~"로) → 공간 이름이 담긴 미리보기 → /space/공간주소
 const SPACES = require("./_spaces.js");
 
+// 짧은 주소 — 인스타 스토리·명함처럼 길면 곤란한 곳에 쓴다. /food → 맛집 공간
+// 새로 만들 때는 public/vercel.json, deploy/wrangler.jsonc·worker/index.js, src/app/routes.tsx에도 같은 이름을 넣는다.
+const SHORT = { food: "s-custom-1784978327762" };
+
 const SITE_NAME = "오느";
 const DEFAULT_TITLE = "오느, 좋아하는 것으로 이어지는 공간";
 const DEFAULT_DESC = "관심사로 사람을 잇는 조용한 커뮤니티. 팔로워 수 경쟁 없이 좋아하는 것을 나눠요.";
@@ -53,7 +57,12 @@ async function supa(path, url, key) {
 }
 
 module.exports = async (req, res) => {
-  const id = String((req.query && req.query.id) || "");
+  const asked = String((req.query && req.query.id) || "");
+  const short = Object.prototype.hasOwnProperty.call(SHORT, asked);
+  const id = short ? SHORT[asked] : asked;
+  // 홍보 링크 이름(?ref=insta) — 앱이 "들어온 경로"로 세므로 넘어갈 때 잃어버리지 않게 붙여 보낸다
+  const refRaw = String((req.query && req.query.ref) || "").trim().toLowerCase();
+  const ref = /^[a-z0-9_-]{1,20}$/.test(refRaw) ? refRaw : "";
   const hostRaw = String(req.headers["x-forwarded-host"] || req.headers.host || "");
   const origin = `https://${/^[A-Za-z0-9.\-]+(:\d+)?$/.test(hostRaw) ? hostRaw : "oneu-six.vercel.app"}`;
   const SUPABASE_URL = process.env.SUPABASE_URL;
@@ -104,6 +113,8 @@ module.exports = async (req, res) => {
     }
   }
 
+  if (ref) target += `${target.includes("?") ? "&" : "?"}ref=${ref}`;
+
   const html = `<!doctype html>
 <html lang="ko">
 <head>
@@ -116,7 +127,7 @@ module.exports = async (req, res) => {
 <meta property="og:title" content="${esc(title)}" />
 <meta property="og:description" content="${esc(desc)}" />
 <meta property="og:image" content="${esc(image)}" />
-<meta property="og:url" content="${esc(origin + "/p/" + encodeURIComponent(id))}" />
+<meta property="og:url" content="${esc(origin + (short ? "/" + asked : "/p/" + encodeURIComponent(id)))}" />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="${esc(title)}" />
 <meta name="twitter:description" content="${esc(desc)}" />

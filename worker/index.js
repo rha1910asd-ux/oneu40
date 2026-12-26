@@ -88,8 +88,11 @@ export default {
     }
     try {
       // 공유 링크 미리보기 — vercel.json의 /p/:id → /api/post-preview?id=:id 와 같다
+      const ref = url.searchParams.get("ref") || "";
       const share = url.pathname.match(/^\/p\/([^/]+)\/?$/);
-      if (share) return await runNodeHandler(postPreview, request, env, { id: decodeURIComponent(share[1]) });
+      if (share) return await runNodeHandler(postPreview, request, env, { id: decodeURIComponent(share[1]), ref });
+      // 짧은 주소 — vercel.json의 /food → /api/post-preview?id=food 와 같다
+      if (url.pathname === "/food") return await runNodeHandler(postPreview, request, env, { id: "food", ref });
 
       const api = url.pathname.match(/^\/api\/([a-z-]+)\/?$/);
       if (api && ROUTES[api[1]]) return await runNodeHandler(ROUTES[api[1]], request, env, Object.fromEntries(url.searchParams));
