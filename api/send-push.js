@@ -25,6 +25,14 @@ function cut(s, n) {
 }
 
 module.exports = async (req, res) => {
+  // 앱이 구독할 때 쓰는 공개 열쇠(비밀 아님). 서버에 열쇠가 없으면 null — 앱은 "준비 중"으로 보여준다.
+  // 예전엔 공개 열쇠를 앱에 박아 둬서, 서버 열쇠를 바꾸면 앱도 고쳐야 했고 서버에 열쇠가 없어도 "켜짐"으로 보였다.
+  if (req.method === "GET") {
+    const ready = !!(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_ROLE_KEY);
+    res.setHeader("Cache-Control", "no-store");
+    res.status(200).json({ publicKey: ready ? process.env.VAPID_PUBLIC_KEY.trim() : null });
+    return;
+  }
   if (req.method !== "POST") {
     res.status(405).json({ error: "method not allowed" });
     return;
@@ -35,8 +43,9 @@ module.exports = async (req, res) => {
     return;
   }
 
-  const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY;
-  const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY;
+  // 휴대폰에서 붙여넣다 보면 앞뒤에 빈칸이 따라오기 쉽다
+  const VAPID_PUBLIC_KEY = (process.env.VAPID_PUBLIC_KEY || "").trim();
+  const VAPID_PRIVATE_KEY = (process.env.VAPID_PRIVATE_KEY || "").trim();
   const SUPABASE_URL = process.env.SUPABASE_URL;
   const KEY = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY || !SUPABASE_URL || !KEY) {
@@ -48,6 +57,30 @@ module.exports = async (req, res) => {
     const r = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, { headers: H });
     if (!r.ok) throw new Error("db");
     return r.json();
+  };
+
+  /** 한 사람의 모든 기기로 보낸다. 보낸 기기 수와 실패 수를 돌려준다(끝난 구독은 지운다) */
+  const pushTo = async (uid, message) => {
+    const subs = await db(`push_subscriptions?user_id=eq.${uid}&select=endpoint,p256dh,auth`);
+    if (!Array.isArray(subs) || !subs.length) return { ok: 0, failed: 0 };
+    webpush.setVapidDetails("mailto:hello@oneu.app", VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+    const payload = JSON.stringify(message);
+    let ok = 0, failed = 0;
+    await Promise.allSettled(subs.map(async (sub) => {
+      try {
+        const d = webpush.generateRequestDetails({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload);
+        const headers = {};
+        for (const [k, v] of Object.entries(d.headers)) if (k.toLowerCase() !== "content-length") headers[k] = String(v);
+        const r2 = await fetch(d.endpoint, { method: d.method, headers, body: d.body });
+        if (r2.ok) { ok++; return; }
+        failed++;
+        // 끝난 구독(404·410)과, 예전 열쇠로 만든 구독(401·403) — 다시 켜야만 살아나니 지운다
+        if ([401, 403, 404, 410].includes(r2.status)) {
+          await fetch(`${SUPABASE_URL}/rest/v1/push_subscriptions?endpoint=eq.${encodeURIComponent(sub.endpoint)}`, { method: "DELETE", headers: H });
+        }
+      } catch (_) { failed++; }
+    }));
+    return { ok, failed };
   };
 
   // 1) 부른 사람 확인
@@ -64,6 +97,28 @@ module.exports = async (req, res) => {
 
   // 2) 받은 값 검사 — 형식이 다르면 아예 조회하지 않는다(주소에 끼워 넣기 방지)
   const { kind, targetUserId, postId, mapId } = req.body || {};
+
+  // 시험 알림 — 관리자가 자기 기기로만 보내 본다(하루 20번까지)
+  if (kind === "push-test") {
+    try {
+      const admin = (await db(`admin_users?user_id=eq.${callerId}&select=user_id`)).length > 0;
+      const q = admin && await fetch(`${SUPABASE_URL}/rest/v1/rpc/claim_daily_quota`, {
+        method: "POST",
+        headers: { ...H, "Content-Type": "application/json" },
+        body: JSON.stringify({ p_user: callerId, p_kind: "push-test", p_limit: 20 }),
+      });
+      if (!q || !q.ok || (await q.json()) !== true) {
+        res.status(403).json({ error: "not allowed" });
+        return;
+      }
+      const r = await pushTo(callerId, { title: "오느", body: "시험 알림이에요. 새 글이 올라오면 이렇게 알려드릴게요.", url: "/" });
+      res.status(200).json({ sent: r.ok, failed: r.failed });
+    } catch (e) {
+      console.error("[send-push] 시험 알림 실패");
+      res.status(500).json({ error: "internal error" });
+    }
+    return;
+  }
 
   // 사내 메신저 — 방금 메시지를 보낸 사람이 부르면: 1:1은 상대에게, 전체방은 @로 불린 사람에게만.
   // 받는 사람마다 방 하나에 하루 20번까지
@@ -203,6 +258,18 @@ module.exports = async (req, res) => {
         res.status(403).json({ error: "not allowed" });
         return;
       }
+      // 관리자에게는 새 글마다, 밤에도 — 누구에게 갈지는 DB가 이 글로 만든 알림(oneu_notify_admins_new_post)을 따른다.
+      // 같은 글로 여러 번 불러도 한 번만
+      const url0 = NODE_PATH_RE.test(String(p.node_path || "")) ? `/space/${p.node_path}?post=${p.id}` : "/";
+      const adminRows = await db(`notifications?post_id=eq.${p.id}&type=eq.new-post&select=user_id,message&limit=20`);
+      await Promise.allSettled(adminRows.map(async (n) => {
+        const q = await fetch(`${SUPABASE_URL}/rest/v1/rpc/claim_daily_quota`, {
+          method: "POST",
+          headers: { ...H, "Content-Type": "application/json" },
+          body: JSON.stringify({ p_user: n.user_id, p_kind: `push-newpost:${p.id}`, p_limit: 1 }),
+        });
+        if (q.ok && (await q.json()) === true) await pushTo(n.user_id, { title: "오느 · 새 글", body: cut(n.message, 90), url: url0 });
+      }));
       const hour = (new Date().getUTCHours() + 9) % 24;
       if (hour >= 22 || hour < 8) {
         res.status(200).json({ ok: true, sent: 0 });
