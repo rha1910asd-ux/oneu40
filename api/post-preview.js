@@ -9,6 +9,9 @@
 // public/vercel.json의 rewrite가 /p/:id → /api/post-preview?id=:id 로 연결한다.
 // 필요한 환경변수: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY(다른 서버 함수와 같은 값).
 
+// 관심사 공간도 같은 길로 공유한다: /p/s-공간주소 (주소 속 "/"는 "~"로) → 공간 이름이 담긴 미리보기 → /space/공간주소
+const SPACES = require("./_spaces.js");
+
 const SITE_NAME = "오느";
 const DEFAULT_TITLE = "오느, 좋아하는 것으로 이어지는 공간";
 const DEFAULT_DESC = "관심사로 사람을 잇는 조용한 커뮤니티. 팔로워 수 경쟁 없이 좋아하는 것을 나눠요.";
@@ -59,6 +62,20 @@ module.exports = async (req, res) => {
   let title = DEFAULT_TITLE, desc = DEFAULT_DESC, image = `${origin}/og-default.png`;
   let target = `${origin}/`;
 
+  // 관심사 공간 공유 — 이름은 우리 목록과 DB에서만 가져온다(주소에 적힌 글자를 미리보기에 그대로 쓰지 않는다)
+  const space = id.startsWith("s-") ? id.slice(2).replace(/~/g, "/") : "";
+  if (/^[A-Za-z0-9_-]+(\/[A-Za-z0-9_-]+){0,8}$/.test(space) && space.length <= 200) {
+    target = `${origin}/space/${space}`;
+    let label = Object.prototype.hasOwnProperty.call(SPACES, space) ? SPACES[space] : "";
+    if (!label && SUPABASE_URL && KEY) {
+      try {
+        const nodes = await supa(`custom_nodes?id=eq.${encodeURIComponent(space.split("/").pop())}&select=label&limit=1`, SUPABASE_URL, KEY);
+        if (nodes && nodes[0] && nodes[0].label) label = nodes[0].label;
+      } catch (e) { console.warn("[post-preview] 공간 이름 불러오기 실패"); }
+    }
+    if (label) { title = `${label} · 오느`; desc = `${label} 이야기를 나누는 오느의 공간이에요. 로그인하지 않아도 둘러볼 수 있어요.`; }
+  }
+
   // 글 id는 uuid만 받는다 — 그 외 값은 조회하지 않고 앱 첫 화면으로 보낸다.
   if (/^[0-9a-f-]{36}$/i.test(id) && SUPABASE_URL && KEY) {
     try {
@@ -99,7 +116,7 @@ module.exports = async (req, res) => {
 <meta property="og:title" content="${esc(title)}" />
 <meta property="og:description" content="${esc(desc)}" />
 <meta property="og:image" content="${esc(image)}" />
-<meta property="og:url" content="${esc(origin + "/p/" + id)}" />
+<meta property="og:url" content="${esc(origin + "/p/" + encodeURIComponent(id))}" />
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:title" content="${esc(title)}" />
 <meta name="twitter:description" content="${esc(desc)}" />
@@ -108,7 +125,7 @@ module.exports = async (req, res) => {
 <script>location.replace(${jsStr(target)});</script>
 </head>
 <body style="font-family:sans-serif;background:#FAF8F5;color:#2C2420">
-<p style="padding:24px">글로 이동하는 중이에요. 넘어가지 않으면 <a href="${esc(target)}">여기를 눌러주세요</a>.</p>
+<p style="padding:24px">이동하는 중이에요. 넘어가지 않으면 <a href="${esc(target)}">여기를 눌러주세요</a>.</p>
 </body>
 </html>`;
 

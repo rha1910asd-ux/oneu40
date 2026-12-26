@@ -33,8 +33,53 @@
       <link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.css" />
       <style>html, body { height: 100%; margin: 0; } #root { height: 100%; }</style>
       <script src="/config.js"></script>
+      <!-- 휴대폰인데 PC 너비(약 980px)로 열려 글씨가 콩알만 해지는 경우(브라우저의 "PC 버전" 보기, 너비 설정을 놓친 경우).
+           먼저 너비 설정을 다시 걸어 보고, 그래도 넓으면(PC 버전이 켜져 있으면 사이트가 바꿀 수 없다) 끄는 방법을 크게 알려준다. -->
+      <script>
+        (function () {
+          var KEY = "oneu-pcview-closed";
+          function want() {
+            var a = Math.min(screen.width, screen.height), b = Math.max(screen.width, screen.height);
+            if (!(navigator.maxTouchPoints > 0) || a >= 600) return 0; // 휴대폰만
+            return window.innerHeight >= window.innerWidth ? a : b;
+          }
+          function wide() { var w = want(); return w > 0 && window.innerWidth > w * 1.5; }
+          function notice() {
+            try { if (localStorage.getItem(KEY)) return; } catch (e) {}
+            if (document.getElementById("oneu-pcview")) return;
+            var k = window.innerWidth / want(), px = function (n) { return Math.round(n * k) + "px"; };
+            var box = document.createElement("div");
+            box.id = "oneu-pcview"; box.setAttribute("role", "status");
+            box.style.cssText = "position:fixed;z-index:9999;left:" + px(12) + ";right:" + px(12) + ";top:" + px(12) + ";display:flex;align-items:flex-start;gap:" + px(8) +
+              ";padding:" + px(14) + " " + px(8) + " " + px(14) + " " + px(16) + ";border-radius:" + px(16) + ";background:#2B3442;color:#F5F6F8;box-shadow:0 " + px(8) + " " + px(24) + " rgba(0,0,0,.25);word-break:keep-all";
+            var t = document.createElement("div");
+            t.style.cssText = "flex:1;font-size:" + px(13.5) + ";line-height:1.55";
+            var b = document.createElement("b"); b.textContent = "PC 화면으로 열려서 작게 보여요";
+            var d = document.createElement("div"); d.style.opacity = ".85";
+            d.textContent = "브라우저 메뉴에서 'PC 버전'(또는 '데스크톱 사이트')을 끄면 크게 보여요.";
+            t.appendChild(b); t.appendChild(d);
+            var x = document.createElement("button");
+            x.type = "button"; x.setAttribute("aria-label", "안내 닫기"); x.textContent = "✕";
+            x.style.cssText = "flex:none;width:" + px(40) + ";height:" + px(40) + ";border:none;background:none;color:inherit;font-size:" + px(15) + ";cursor:pointer";
+            x.onclick = function () { box.remove(); try { localStorage.setItem(KEY, "1"); } catch (e) {} };
+            box.appendChild(t); box.appendChild(x); document.body.appendChild(box);
+          }
+          function check() {
+            if (!wide()) return;
+            var m = document.querySelector('meta[name="viewport"]');
+            if (!m) { m = document.createElement("meta"); m.name = "viewport"; document.head.appendChild(m); }
+            m.content = "width=" + want() + ", initial-scale=1";
+            setTimeout(function () {
+              m.content = "width=device-width, initial-scale=1.0";
+              setTimeout(function () { if (wide()) notice(); }, 500);
+            }, 120);
+          }
+          window.addEventListener("load", function () { setTimeout(check, 200); });
+          window.addEventListener("pageshow", function (e) { if (e.persisted) setTimeout(check, 200); }); // 뒤로 가기로 되살아난 화면
+        })();
+      </script>
       
-      <script type="module" crossorigin src="/assets/index-BGdh6Uua.js"></script>
+      <script type="module" crossorigin src="/assets/index-CkGAGIxU.js"></script>
       <link rel="modulepreload" crossorigin href="/assets/react-BYU7Wmar.js">
       <link rel="modulepreload" crossorigin href="/assets/supabase-realtime-D9ycxxoj.js">
       <link rel="modulepreload" crossorigin href="/assets/supabase-auth-DTboUybW.js">
