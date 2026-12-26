@@ -75,7 +75,7 @@ export default {
     // 같은 IP가 서버 함수·공유 링크를 짧은 시간에 몰아서 부르면(반복 호출·디도스) 잠깐 막는다.
     // 1분에 60번까지 — 사람이 앱을 쓰면서는 닿지 않는 수. 제한은 클라우드플레어 지역마다 따로 세는 대략적인 값이다.
     // 정적 파일(화면·음악·그림)은 이 Worker를 거치지 않으니 해당 없다.
-    if (env.API_LIMITER && (url.pathname.startsWith("/api/") || url.pathname.startsWith("/p/"))) {
+    if (env.API_LIMITER && (url.pathname.startsWith("/api/") || url.pathname.startsWith("/p/") || url.pathname.startsWith("/s/"))) {
       const ip = request.headers.get("cf-connecting-ip") || "unknown";
       try {
         const { success } = await env.API_LIMITER.limit({ key: ip });
@@ -91,6 +91,8 @@ export default {
       const ref = url.searchParams.get("ref") || "";
       const share = url.pathname.match(/^\/p\/([^/]+)\/?$/);
       if (share) return await runNodeHandler(postPreview, request, env, { id: decodeURIComponent(share[1]), ref });
+      const space = url.pathname.match(/^\/s\/([^/]+)\/?$/);
+      if (space) return await runNodeHandler(postPreview, request, env, { space: decodeURIComponent(space[1]), ref });
       // 짧은 주소 — vercel.json의 /food → /api/post-preview?id=food 와 같다
       if (url.pathname === "/food") return await runNodeHandler(postPreview, request, env, { id: "food", ref });
 

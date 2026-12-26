@@ -12,7 +12,7 @@
     // 없는 주소는 index.html로(한 페이지 앱) — vercel.json의 마지막 rewrite와 같다
     "not_found_handling": "single-page-application",
     // 서버 함수와 공유 링크는 정적 파일보다 먼저 Worker가 받는다
-    "run_worker_first": ["/api/*", "/p/*", "/food"]
+    "run_worker_first": ["/api/*", "/p/*", "/s/*", "/food"]
   },
   // IP별 속도 제한(서버 함수·공유 링크) — 1분에 60번. worker/index.js의 API_LIMITER
   "ratelimits": [

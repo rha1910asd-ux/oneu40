@@ -8,6 +8,10 @@
       "destination": "/api/post-preview?id=food"
     },
     {
+      "source": "/s/:code",
+      "destination": "/api/post-preview?space=:code"
+    },
+    {
       "source": "/p/:id",
       "destination": "/api/post-preview?id=:id"
     },
