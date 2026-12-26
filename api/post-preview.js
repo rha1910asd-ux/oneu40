@@ -18,7 +18,7 @@ const SHORT = { food: "s-custom-1784978327762" };
 
 const SITE_NAME = "오느";
 const DEFAULT_TITLE = "오느, 좋아하는 것으로 이어지는 공간";
-const DEFAULT_DESC = "관심사로 사람을 잇는 조용한 커뮤니티. 팔로워 수 경쟁 없이 좋아하는 것을 나눠요.";
+const DEFAULT_DESC = "관심사로 이어지는 커뮤니티. 맛집, 음악, 게임처럼 좋아하는 걸 지도에서 눌러 들어가요. 로그인하지 않아도 둘러볼 수 있어요.";
 
 /** 공간 주소를 줄인 글자를 되돌린다: _mrz… → custom-1784978327762 (줄이는 쪽은 src/app/utils/shareLink.ts) */
 function unpackSegment(seg) {
